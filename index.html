@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Message Archive</title>
+<style>
+:root{--bg:#f4f6f8;--panel:#fff;--text:#17202a;--muted:#64748b;--line:#d9e1ea;--accent:#2563eb;--bubble:#fff;--bubble2:#eef5ff;--shadow:0 8px 24px rgba(15,23,42,.08)}
+.dark{--bg:#0f172a;--panel:#111827;--text:#e5e7eb;--muted:#94a3b8;--line:#273449;--accent:#60a5fa;--bubble:#182235;--bubble2:#10294d;--shadow:0 8px 24px rgba(0,0,0,.35)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+header{position:sticky;top:0;z-index:10;background:var(--panel);box-shadow:var(--shadow);padding:16px 20px}.header-row{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:22px;margin:0}.stats{color:var(--muted);font-size:13px;margin-top:6px}.controls{display:grid;grid-template-columns:1fr auto auto auto;gap:10px;margin-top:14px}
+input,select,button{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:10px;padding:10px 12px;font-size:14px}button{cursor:pointer;background:var(--accent);color:white;border:none}
+main{max-width:1100px;margin:22px auto;padding:0 16px 60px}.tabs{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}.tab{background:var(--panel);color:var(--text);border:1px solid var(--line)}.tab.active{background:var(--accent);color:white}
+.timeline{display:flex;flex-direction:column;gap:14px}.msg{background:var(--bubble);border:1px solid var(--line);border-radius:18px;padding:14px 16px;box-shadow:var(--shadow)}.msg:nth-child(even){background:var(--bubble2)}
+.meta{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.body{line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}.msg img{max-width:280px;max-height:360px;border-radius:12px;display:block;margin:8px 0}
+audio,video{max-width:100%;margin:8px 0}.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:var(--shadow);text-decoration:none;color:var(--text)}.card img{width:100%;height:160px;object-fit:cover;border-radius:10px}.hidden{display:none!important}.source{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.footer-note{color:var(--muted);font-size:13px;margin-top:24px}
+mark{background:#fde68a;color:#111827;border-radius:3px;padding:0 2px}.missing{color:#b91c1c;background:#fee2e2;border:1px solid #fecaca;border-radius:8px;padding:8px;margin:8px 0;font-size:13px}.pager{display:flex;justify-content:center;gap:10px;margin:20px 0}
+@media(max-width:720px){.controls{grid-template-columns:1fr}header{position:static}}@media print{header,.tabs,.footer-note,.pager{display:none}.msg{box-shadow:none;break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+  <div class="header-row">
+    <div><h1>Message Archive</h1><div class="stats"><span id="count">Loading…</span><br><span id="assetStatus">Checking assets…</span></div></div>
+    <button onclick="toggleDark()">Dark mode</button>
+  </div>
+  <div class="controls">
+    <input id="q" placeholder="Search every message..." oninput="resetAndRender()">
+    <select id="sort" onchange="resetAndRender()"><option value="new">Newest first</option><option value="old">Oldest first</option></select>
+    <button onclick="downloadJSON()">Export JSON</button>
+    <button onclick="window.print()">Print / Save PDF</button>
+  </div>
+</header>
+<main>
+  <div class="tabs">
+    <button class="tab active" onclick="setTab('timeline', this)">Timeline</button>
+    <button class="tab" onclick="setTab('gallery', this)">Gallery</button>
+  </div>
+  <section id="timeline" class="timeline"></section>
+  <section id="gallery" class="gallery hidden"></section>
+  <div class="pager"><button onclick="loadMore()">Load more</button></div>
+  <p class="footer-note">GitHub Pages-ready archive. Media is stored in the local assets folder and linked from each message.</p>
+</main>
+<script src="data.js"></script>
+<script>
+let activeTab='timeline', visible=100, filtered=[];
+function esc(s){return (s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function highlight(text,q){if(!q)return esc(text);const safe=esc(text);const re=new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig');return safe.replace(re,'<mark>$1</mark>');}
+function mediaHTML(items){return (items||[]).map(x=>x.type==='image'
+?`<a href="${esc(x.src)}" target="_blank"><img src="${esc(x.src)}" onerror="this.insertAdjacentHTML('afterend','<div class=&quot;missing&quot;>Missing image: ${esc(x.src)}</div>');this.style.display='none'"></a>`
+:x.type==='audio'
+?`<audio controls preload="metadata" src="${esc(x.src)}"></audio>`
+:`<video controls preload="metadata" src="${esc(x.src)}"></video>`).join('');}
+function setTab(tab,el){activeTab=tab;document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));el.classList.add('active');document.getElementById('timeline').classList.toggle('hidden',tab!=='timeline');document.getElementById('gallery').classList.toggle('hidden',tab!=='gallery');resetAndRender();}
+function resetAndRender(){visible=100;render();}
+function render(){
+ const q=document.getElementById('q').value.trim().toLowerCase(), sort=document.getElementById('sort').value;
+ filtered=(window.ARCHIVE_MESSAGES||[]).filter(m=>!q||(m.text||'').toLowerCase().includes(q)||(m.source||'').toLowerCase().includes(q));
+ filtered.sort((a,b)=>{const av=a.date_sort||'0000',bv=b.date_sort||'0000';return sort==='new'?bv.localeCompare(av):av.localeCompare(bv)});
+ document.getElementById('count').textContent=`${filtered.length} of ${(window.ARCHIVE_MESSAGES||[]).length} messages • ${(window.ARCHIVE_GALLERY||[]).length} images`;
+ if(activeTab==='timeline'){
+   document.getElementById('timeline').innerHTML=filtered.slice(0,visible).map(m=>`<article class="msg"><div class="meta"><span>${esc(m.date_label)}</span><span class="source">${esc(m.source)}</span></div><div class="body">${highlight(m.text,q)}</div><div>${mediaHTML(m.media)}</div></article>`).join('');
+ } else {
+   const imgs=(window.ARCHIVE_GALLERY||[]).filter(g=>!q||(g.caption||'').toLowerCase().includes(q)).slice(0,visible);
+   document.getElementById('gallery').innerHTML=imgs.map(g=>`<a class="card" href="${esc(g.src)}" target="_blank"><img loading="lazy" src="${esc(g.src)}"><div class="meta">${highlight(g.caption||'',q)}</div></a>`).join('');
+ }
+ document.querySelector('.pager').style.display=(visible<filtered.length || (activeTab==='gallery' && visible<(window.ARCHIVE_GALLERY||[]).length))?'flex':'none';
+}
+function loadMore(){visible+=100;render();}
+function toggleDark(){document.body.classList.toggle('dark');}
+function downloadJSON(){const blob=new Blob([JSON.stringify(window.ARCHIVE_MESSAGES,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='message_archive_export.json';a.click();}
+render();
+
+async function checkAssets(){
+ const status=document.getElementById('assetStatus');
+ const first=(window.ARCHIVE_GALLERY||[])[0];
+ if(!first){status.textContent='No images found in archive data.';return;}
+ try{
+   const res=await fetch(first.src,{method:'HEAD'});
+   if(res.ok){status.textContent='Assets found ✓ Images should load. If not, refresh after GitHub Pages finishes deploying.';}
+   else{status.textContent='Assets not found ✕ Make sure the assets folder was uploaded at the repo root.';}
+ }catch(e){
+   status.textContent='Could not verify assets. On GitHub Pages, make sure assets/ is uploaded next to index.html.';
+ }
+}
+checkAssets();
+
+</script>
+</body>
+</html>
